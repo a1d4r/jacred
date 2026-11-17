@@ -176,7 +176,7 @@ namespace JacRed.Infrastructure.Indexers
             into.info.voices.UnionWith(voices);
         }
 
-        static string InfoHashKey(Result item)
+        internal static string InfoHashKey(Result item)
         {
             try
             {
