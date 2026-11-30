@@ -50,11 +50,11 @@ namespace JacRed.Infrastructure.Indexers
                         continue;
                     }
 
-                    if (IsLaterCopy(item, existing))
+                    if (!copiesOnly && IsLaterCopy(item, existing))
                         TakeRecord(existing, item);
 
                     // The latest date of the copies, as in the card merge (JackettResultBuilder keeps the latest createTime).
-                    if (item.PublishDate > existing.PublishDate)
+                    if (!copiesOnly && item.PublishDate > existing.PublishDate)
                         existing.PublishDate = item.PublishDate;
 
                     bool itemReliable = UnreliableSeeders.AnyReliable(item.Tracker);

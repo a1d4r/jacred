@@ -259,6 +259,21 @@ public class IndexerResultMergerTests
     }
 
     [Fact]
+    public void MergeAndSort_LaterCopyAmongMoreCopies_KeepsRecordAndDate()
+    {
+        var kept = Copy("rutracker", "https://rutracker.org/forum/viewtopic.php?t=1", "Old title", Renamed, 8);
+        kept.PublishDate = new DateTime(2020, 5, 6);
+        var otherYear = Copy("rutracker", "https://rutracker.org/forum/viewtopic.php?t=1", "New title", Renamed.AddMonths(9), 6, "MVO");
+        otherYear.PublishDate = new DateTime(2024, 1, 1);
+
+        var merged = Assert.Single(IndexerResultMerger.MergeAndSort(new[] { new[] { kept } }, new[] { otherYear }));
+
+        Assert.Equal("Old title", merged.Title);
+        Assert.Equal(new DateTime(2020, 5, 6), merged.PublishDate);
+        Assert.Contains("MVO", merged.info.voices);
+    }
+
+    [Fact]
     public void MergeAndSort_MoreCopiesBringNoTorrentOfTheirOwn()
     {
         var otherYear = Seeded("bitru", 3, 2);
