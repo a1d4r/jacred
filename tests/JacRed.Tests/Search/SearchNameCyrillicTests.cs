@@ -163,6 +163,19 @@ public class SearchNameCyrillicTests : IDisposable
         Assert.Equal(t.magnet, moved.magnet);
     }
 
+    [Fact]
+    public void UpdateSearchName_LeavesUnchangedBucketFileAsItWas()
+    {
+        Seed("russian", $"Саке {_tag}", $"Sake {_tag}", "serial");
+        string path = FileDB.PathForKey(FileDB.KeyForTorrent($"Саке {_tag}", $"Sake {_tag}"));
+        var old = new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        File.SetLastWriteTimeUtc(path, old);
+
+        new DevMaintenanceService().UpdateSearchName();
+
+        Assert.Equal(old, File.GetLastWriteTimeUtc(path));
+    }
+
     async Task<string[]> TextSearch(string query)
     {
         using var cache = new MemoryCache(new MemoryCacheOptions());
