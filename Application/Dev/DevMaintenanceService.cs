@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Text.RegularExpressions;
+using System.Threading;
 using JacRed.Infrastructure.Persistence;
 using JacRed.Infrastructure.Utils;
 using JacRed.Models.Details;
@@ -131,13 +132,37 @@ namespace JacRed.Application.Dev
             return new { ok = true };
         }
 
+        static int updateSearchNameRunning;
+
+        /// <summary>
+        /// Recomputes _sn/_so and moves a torrent whose bucket key changed (a fixed name, a new SearchName rule).
+        /// Only a bucket that changed is written: a pass over the whole fdb otherwise rewrites every file.
+        /// </summary>
         public object UpdateSearchName()
         {
+            // A client that times out and calls again would start a second pass over the same buckets.
+            if (Interlocked.Exchange(ref updateSearchNameRunning, 1) == 1)
+                return new { ok = false, error = "already running" };
+
+            try
+            {
+                return UpdateSearchNameCore();
+            }
+            finally
+            {
+                Volatile.Write(ref updateSearchNameRunning, 0);
+            }
+        }
+
+        object UpdateSearchNameCore()
+        {
+            int changedBuckets = 0, migrated = 0, removedBuckets = 0;
 
             foreach (var item in FileDB.masterDb.ToArray())
             {
                 using (var fdb = FileDB.OpenWrite(item.Key))
                 {
+                    bool changed = false;
                     var keysToRemove = new List<string>();
                     var toMigrate = new List<(string url, TorrentDetails t, string newKey)>();
                     foreach (var torrent in fdb.Database)
@@ -149,12 +174,28 @@ namespace JacRed.Application.Dev
                         }
 
                         if (string.IsNullOrWhiteSpace(torrent.Value.name))
+                        {
                             torrent.Value.name = torrent.Value.title ?? "";
+                            changed = true;
+                        }
 
                         if (string.IsNullOrWhiteSpace(torrent.Value.originalname))
+                        {
                             torrent.Value.originalname = torrent.Value.title ?? torrent.Value.name ?? "";
-                        torrent.Value._sn = StringConvert.SearchName(torrent.Value.name);
-                        torrent.Value._so = StringConvert.SearchName(torrent.Value.originalname);
+                            changed = true;
+                        }
+
+                        // Same fallbacks as a new torrent in FileDB.AddOrUpdate: SearchName may be null (CJK, punctuation),
+                        // then _sn takes the title and _so the name (not empty here)
+                        string sn = StringConvert.SearchName(torrent.Value.name) ?? StringConvert.SearchName(torrent.Value.title);
+                        string so = StringConvert.SearchName(torrent.Value.originalname) ?? StringConvert.SearchName(torrent.Value.name);
+                        if (sn != torrent.Value._sn || so != torrent.Value._so)
+                        {
+                            torrent.Value._sn = sn;
+                            torrent.Value._so = so;
+                            changed = true;
+                        }
+
                         // Если ключ бакета изменился (например починили name) — переносим торрент в правильный бакет, чтобы поиск находил по новому ключу
                         string newKey = FileDB.KeyForTorrent(torrent.Value.name, torrent.Value.originalname);
                         if (!string.IsNullOrEmpty(newKey) && newKey != item.Key && newKey.IndexOf(':') > 0)
@@ -166,15 +207,23 @@ namespace JacRed.Application.Dev
                     {
                         fdb.Database.Remove(url);
                         FileDB.MigrateTorrentToNewKey(t, newKey);
+                        migrated++;
                     }
                     if (fdb.Database.Count == 0)
+                    {
                         FileDB.RemoveKeyFromMasterDb(item.Key);
-                    fdb.savechanges = true;
+                        removedBuckets++;
+                    }
+                    if (changed || keysToRemove.Count > 0 || toMigrate.Count > 0)
+                    {
+                        fdb.savechanges = true;
+                        changedBuckets++;
+                    }
                 }
             }
 
             FileDB.SaveChangesToFile();
-            return new { ok = true };
+            return new { ok = true, changedBuckets, migrated, removedBuckets };
         }
 
     }
